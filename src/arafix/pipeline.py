@@ -214,7 +214,7 @@ class PipelineConfig:
     enable_pdf_confusion_repair: bool = False
 
     #: فلترة spans PDF ذات دليل هندسي قوي (watermark رمادي مائل/تكرار موضعي).
-    #: None يعطلها؛ الافتراضي المحافظ مفعّل في مسار PyMuPDF الهندسي فقط.
+    #: None يعطلها؛ تُمرّر الإعدادات إلى المحركين الهندسيين المضمّنين.
     geometric_noise: GeometricNoiseConfig | None = field(
         default_factory=GeometricNoiseConfig
     )
@@ -1133,17 +1133,20 @@ def _recover_broken_cmap_page(
     if not raw.glyphs or not glyph_maps:
         return raw, 0
 
-    normalized = {_canonical_font_name(name): glyph_map for name, glyph_map in glyph_maps.items()}
+    normalized = [(_canonical_font_name(name), gm) for name, gm in glyph_maps.items()]
 
     def find_map(font: str) -> GlyphMap | None:
+        if font in glyph_maps:
+            return glyph_maps[font]
         key = _canonical_font_name(font)
-        if key in normalized:
-            return normalized[key]
-        matches = [
-            value
-            for name, value in normalized.items()
-            if name.startswith(key) or key.startswith(name)
-        ]
+        if not key or re.match(r"^[A-Za-z]{6}\+", font):
+            return None
+        matches = [gm for name, gm in normalized if name == key]
+        if not matches:
+            matches = [
+                gm for name, gm in normalized
+                if name and (name.startswith(key) or key.startswith(name))
+            ]
         return matches[0] if len(matches) == 1 else None
 
     recovered = 0
@@ -1151,19 +1154,15 @@ def _recover_broken_cmap_page(
     replacement_candidates: dict[str, set[str]] = {}
     for glyph in raw.glyphs:
         text = glyph[2]
-        is_unmapped = any("\ue000" <= char <= "\uf8ff" or char == "\ufffd" for char in text)
-        glyph_id = int(glyph[5]) if len(glyph) > 5 else None
-        font = str(glyph[6]) if len(glyph) > 6 else ""
-        glyph_map = find_map(font) if glyph_id is not None and font else None
-        replacement = (
-            glyph_map.lookup_id(glyph_id)
-            if glyph_map is not None and glyph_id is not None
-            else None
-        )
-        if is_unmapped and replacement:
-            glyph = (*glyph[:2], replacement, *glyph[3:])
-            replacement_candidates.setdefault(text, set()).add(replacement)
-            recovered += 1
+        if text and ("\ue000" <= text[0] <= "\uf8ff" or text[0] == "\ufffd"):
+            font = str(glyph[6]) if len(glyph) > 6 else ""
+            gm = find_map(font) if font else None
+            replacement = gm.lookup_id(int(glyph[5])) if gm and glyph[5] is not None else None
+            candidates = replacement_candidates.setdefault(text[0], set())
+            candidates.add(replacement or text[0])
+            if replacement and replacement != text[0]:
+                glyph = (*glyph[:2], replacement + text[1:], *glyph[3:])
+                recovered += 1
         glyphs.append(glyph)
 
     if not recovered:
@@ -1172,40 +1171,27 @@ def _recover_broken_cmap_page(
     # the page text when every occurrence observed for that codepoint agrees;
     # structural consumers still receive the per-glyph replacements above.
     replacements = {
-        old: next(iter(values))
+        ord(old): next(iter(values))
         for old, values in replacement_candidates.items()
         if len(values) == 1
     }
-    text = raw.text
-    for old, new in replacements.items():
-        text = text.replace(old, new)
+    text = raw.text.translate(replacements)
     return replace(raw, glyphs=glyphs, text=text, layout=None), recovered
 
 
 def _resolve_extractor(cfg: PipelineConfig):
-    if cfg.extractor == "auto":
-        from .extractors import PyMuPDFExtractor
+    from .extractors import PyMuPDFExtractor, PyPDFExtractor
 
-        return (
-            PyMuPDFExtractor(
-                layout_mode=cfg.layout,
-                geometric_noise=cfg.geometric_noise,
-                preserve_spatial_bboxes=cfg.preserve_spatial_bboxes,
-                layout_config=cfg.layout_config,
-            )
-            if PyMuPDFExtractor.available()
-            else get_extractor("auto")
-        )
-    from .extractors import REGISTRY
-
-    cls = REGISTRY.get(cfg.extractor)
-    if cls is not None and cfg.extractor == "pymupdf":
-        return cls(
-            layout_mode=cfg.layout,
-            preserve_spatial_bboxes=cfg.preserve_spatial_bboxes,
-            layout_config=cfg.layout_config,
-        )  # type: ignore[call-arg]
-    return get_extractor(cfg.extractor)
+    engine = get_extractor(cfg.extractor)
+    if type(engine) not in (PyMuPDFExtractor, PyPDFExtractor):
+        return engine
+    cls = PyMuPDFExtractor if type(engine) is PyMuPDFExtractor else PyPDFExtractor
+    return cls(
+        layout_mode=cfg.layout,
+        geometric_noise=cfg.geometric_noise,
+        preserve_spatial_bboxes=cfg.preserve_spatial_bboxes,
+        layout_config=cfg.layout_config,
+    )
 
 
 def iter_extract_pdf(
@@ -1215,8 +1201,8 @@ def iter_extract_pdf(
     """
     يستخرج ويصلح صفحات ملف PDF تدفقياً (Streaming Generator)، صفحةً تلو الأخرى.
 
-    مخصصة للملفات الضخمة (مئات أو آلاف الصفحات) حيث يُشترط استهلاك ذاكرة ثابت
-    O(1) لا يتجاوز ~15 MB، وتُسلَّم النتيجة صفحة بصفحة دون مراكمة في الرام.
+    لا تُطبّق المراحل العابرة للصفحات مثل حصاد المعجم والتقييم السياقي.
+    تعتمد الذاكرة على المحرك والملف. يجمع pypdf بيانات الرسم قبل توليد الصفحات.
     """
     cfg = config or PipelineConfig()
     extractor = _resolve_extractor(cfg)
@@ -1263,11 +1249,12 @@ def extract_pdf(
     إن كان ``harvest_document_lexicon`` مفعّلاً (الافتراضيّ)، تُجمع كلمات
     الصفحات بعد الإصلاح وتُمرَّر معجماً لترقيع «المجالت» وأمثالها.
 
-    مع ``layout="auto"`` (افتراضيّ منذ 0.8.0): تُكتشف الأعمدة والترويسة
-    والجداول من هندسة الجليفات، ويُصلَح كل سطر/خلية على حدة.
+    يحلل التخطيط التلقائي هندسة الصفحة. عند تفعيل repair_per_block
+    ووجود بنية مثل الجداول أو الأعمدة المتعددة يمكن إصلاح الكتل منفردة.
+    يُطبّق التقييم السياقي على مستوى المستند إذا فُعّل.
 
-    :param workers: عدد العمليات المتوازية (افتراضياً 1). مرّر عدداً أكبر (مثل 4 أو 8)
-        لاستغلال كامل أنوية المعالج وتسريع معالجة الوثائق الكبيرة.
+    :param workers: عدد العمليات، وافتراضه 1. عند زيادته يجمع المسار
+        الصفحات الخام قبل توزيعها، وقد يزداد استهلاك الذاكرة.
     """
     cfg = config or PipelineConfig()
     extractor = _resolve_extractor(cfg)
@@ -1508,15 +1495,12 @@ def extract_pdf(
 
 def _extract_one_page(raw, cfg: PipelineConfig) -> PageResult:
     """صفحة واحدة: بنيويّ إن لزم، وإلا خطّيّ كلاسيكي."""
-    from .layout import Glyph, analyze_layout
+    from .extractors import PyMuPDFExtractor
+    from .layout import analyze_layout
 
     layout = raw.layout
     if raw.glyphs and layout is None:
-        gs = []
-        for g in raw.glyphs:
-            y, x, t, s = g[0], g[1], g[2], g[3]
-            sq = int(g[4]) if len(g) > 4 else 0
-            gs.append(Glyph(y=y, x=x, text=t, size=s, seq=sq))
+        gs = PyMuPDFExtractor._glyphs_to_layout_glyphs(raw.glyphs)
         layout = analyze_layout(
             gs,
             page_width=raw.width or 595.0,

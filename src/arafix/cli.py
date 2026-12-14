@@ -229,6 +229,9 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     print("─" * 68)
 
     best = reports[0]
+    if not best.cer.length:
+        print("Cannot score an empty reference after filtering.", file=sys.stderr)
+        return 2
     if args.verbose and best.worst_lines:
         print("\nأسوأ السطور في", best.label, ":")
         for i, ref, hyp in best.worst_lines:
@@ -358,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"arafix {__version__} · unicode {unicode_version()}",
     )
-    p.add_argument("-e", "--extractor", default="auto", help="محرّك القراءة (auto|pymupdf)")
+    p.add_argument("-e", "--extractor", default="auto", help="محرّك القراءة (auto|pymupdf|pypdf)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("diagnose", help="شخّص ولا تكتب شيئاً")
@@ -395,7 +398,7 @@ def build_parser() -> argparse.ArgumentParser:
     x.add_argument(
         "--strip-tashkeel",
         action="store_true",
-        help="تجريد الحركات والتشكيل لتوفير أقصى قدر من التوكنز",
+        help="حذف التشكيل من مخرجات text وllm",
     )
     x.set_defaults(func=_cmd_extract)
 

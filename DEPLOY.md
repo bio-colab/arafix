@@ -1,47 +1,28 @@
-# Deploy checklist — arafix **1.0.0** → PyPI
+# Release checklist
 
-You are shipping a **Stable** release. This file is the pre-flight checklist.
+Use this checklist for the source checkout. The authoritative inputs are [package metadata](pyproject.toml), [the runtime version](src/arafix/__init__.py) and [the publication workflow](.github/workflows/publish.yml). A checklist entry records work to perform for a specific release.
 
-## Pre-flight (in-tree for 1.0.0)
+## Before tagging
 
-- [x] Version `1.0.0` in `pyproject.toml` and `src/arafix/__init__.py`
-- [x] `CHANGELOG.md` has `## 1.0.0`
-- [x] `CITATION.cff` version + date-released updated
-- [x] README badges: Stable + PyPI
-- [x] Development Status classifier: Production/Stable
-- [x] FLAW_01…08 green; stress corpus FPR=0, RAR=100%
-- [x] `publish.yml` Trusted Publisher (OIDC) — no API token in repo
-- [x] `.gitignore` excludes `dist/`, `build/`, `reports/`, caches
-
-## Local build check
+- [ ] Choose an unused version. Match `project.version` and `arafix.__version__`. Verify author, date, version and identifier in [CITATION.cff](CITATION.cff) against the release record.
+- [ ] Move the relevant [Unreleased changes](CHANGELOG.md) into a versioned heading. Check older headings for collisions before assigning a number.
+- [ ] Install development extras in a fresh environment and run the checks below from the repository root.
+- [ ] Review [evaluation results](docs/metrics.md) against the exact reference files. Check the text and PDF examples in [README](README.md).
+- [ ] In a clean build workspace, verify the source distribution and wheel. Test the built wheel in a fresh environment outside the checkout.
 
 ```bash
-pip install -U build twine
+python -m pip install -e ".[dev]"
+python -m ruff check src tests examples
+python -m mypy src
+python -m pytest tests --doctest-modules src/arafix -q
+python scripts/stress_test_report.py --skip-perf
 python -m build
 python -m twine check --strict dist/*
 ```
 
-## Release on GitHub (triggers PyPI publish)
+## Publication and verification
 
-```bash
-# from a clean main with 1.0.0 already committed
-git tag v1.0.0
-git push origin v1.0.0
-gh release create v1.0.0 --title "1.0.0" --notes-file CHANGELOG.md
-```
-
-`publish.yml` runs on `release: published`, verifies tag == `__version__`,
-runs tests, builds, then publishes via **OIDC** to the `pypi` environment
-(requires reviewer approval if configured).
-
-Manual TestPyPI dry-run: *Actions → publish → Run workflow → testpypi*.
-
-## After publish
-
-```bash
-pip install -U "arafix[pdf]==1.0.0"
-arafix --version
-python -c "from arafix import repair_text; print(repair_text('\ufee3\ufeae\ufea3\ufe92\ufe8e').text)"
-```
-
-See [RELEASING.md](RELEASING.md) for pending-publisher setup on PyPI.
+- [ ] Follow [RELEASING.md](RELEASING.md) for TestPyPI, PyPI and Pages. The three targets have distinct workflows or environments.
+- [ ] Verify `python -m arafix --version` and `python -m arafix text "ﺎﺒﺣﺮﻣ"` in the clean installation. Check that the latter returns `مرحبا`.
+- [ ] Confirm the chosen version, its files and the release notes after publication.
+- [ ] If updating the browser demo, verify the wheel name and bytes separately. A PyPI release alone does not replace `docs/wheels/`.

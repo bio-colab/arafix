@@ -10,6 +10,6 @@
 
 - [ ] All unit and regression tests pass (`pytest`)
 - [ ] Type check clean (`mypy src`)
-- [ ] Linter & formatter clean (`ruff check src tests examples`)
+- [ ] Lint checks pass (`ruff check src tests examples`)
 - [ ] Zero new external dependencies added to core (`stdlib only`)
-- [ ] Zero False Positive Rate (FPR) on valid Arabic text preserved
+- [ ] Check the safe cases with `python scripts/stress_test_report.py --skip-perf` and report any changes

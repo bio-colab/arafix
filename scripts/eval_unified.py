@@ -48,6 +48,28 @@ def _pct(x: float) -> str:
     return f"{x * 100:.2f}%"
 
 
+def _print_metrics(report, truth: str, hyp: str) -> float | None:
+    from arafix.evaluate import EditDistance, levenshtein
+    from arafix.unicode_tables import is_arabic_diacritic
+
+    def words(text: str) -> list[str]:
+        bare = "".join(c for c in text if not is_arabic_diacritic(c))
+        return re.findall(r"[\u0621-\u064A\u0671-\u06D30-9\u0660-\u0669]+", bare)
+
+    print(f"  {report}")
+    print(f"  Tier 1 - CER (configured): {_pct(report.cer.rate)}")
+    print(f"  Tier 2 - CER (letters-only): {_pct(report.cer_letters.rate)} "
+          f"(acc: {_pct(report.cer_letters.accuracy)})")
+    print(f"  Tier 1 - WER (configured): {_pct(report.wer.rate)} "
+          f"(acc: {_pct(report.word_accuracy)})")
+    ref_words = words(truth)
+    if not ref_words:
+        return None
+    clean = EditDistance(levenshtein(words(hyp), ref_words), len(ref_words))
+    print(f"  Tier 3 - WER (clean words): {_pct(clean.rate)} (acc: {_pct(clean.accuracy)})")
+    return clean.rate
+
+
 def _cmd_text_pair(args: argparse.Namespace) -> int:
     from arafix.evaluate import EvalConfig, evaluate_text
     from arafix.scientific import scientific_audit
@@ -57,7 +79,7 @@ def _cmd_text_pair(args: argparse.Namespace) -> int:
         from arafix import PipelineConfig, repair_text
 
         cfg = PipelineConfig(use_core_lexicon=not args.no_core_lexicon)
-        rep = repair_text(_read(args.repair_text), cfg)
+        rep = repair_text(hyp, cfg)
         hyp = rep.text
         print("── repair_text ──")
         print(f"  confidence (pipeline): {rep.confidence:.3f}")
@@ -76,21 +98,10 @@ def _cmd_text_pair(args: argparse.Namespace) -> int:
     )
     report = evaluate_text(truth, hyp, config=ecfg, label=args.label or "text")
     print("── metrics (three-tier) ──")
-    print(f"  {report}")
-    let_acc = _pct(1 - report.cer_letters.rate)
-    word_acc = _pct(report.word_accuracy)
-    print(f"  Tier 1 - CER (raw strict): {_pct(report.cer.rate)}")
-    print(f"  Tier 2 - CER (letters-only): {_pct(report.cer_letters.rate)} (acc: {let_acc})")
-    print(f"  Tier 1 - WER (raw strict): {_pct(report.wer.rate)} (acc: {word_acc})")
-    from arafix.evaluate import levenshtein
-
-    truth_words = re.findall(r"[\u0621-\u064A\u0671-\u06D30-9\u0660-\u0669]+", truth)
-    hyp_words = re.findall(r"[\u0621-\u064A\u0671-\u06D30-9\u0660-\u0669]+", hyp)
-    clean_wer = None
-    if truth_words:
-        clean_dist = levenshtein(hyp_words, truth_words)
-        clean_wer = clean_dist / len(truth_words)
-        print(f"  Tier 3 - WER (clean words): {_pct(clean_wer)} (acc: {_pct(1 - clean_wer)})")
+    if not report.cer.length:
+        print("Cannot score an empty reference after filtering.", file=sys.stderr)
+        return 2
+    clean_wer = _print_metrics(report, truth, hyp)
     print(f"  chars ref={report.cer.length}  hyp_len={len(hyp)}  truth_len={len(truth)}")
 
     if args.scientific:
@@ -103,6 +114,7 @@ def _cmd_text_pair(args: argparse.Namespace) -> int:
             "cer": report.cer.rate,
             "cer_letters_only": report.cer_letters.rate,
             "wer": report.wer.rate,
+            "clean_wer": clean_wer,
             "word_accuracy": report.word_accuracy,
             "hyp_len": len(hyp),
             "truth_len": len(truth),
@@ -116,7 +128,7 @@ def _cmd_text_pair(args: argparse.Namespace) -> int:
 
 def _cmd_pdf(args: argparse.Namespace) -> int:
     from arafix import PipelineConfig, extract_pdf
-    from arafix.evaluate import EvalConfig, evaluate_pdf
+    from arafix.evaluate import EvalConfig, evaluate_text
     from arafix.scientific import scientific_audit
 
     cfg = PipelineConfig(
@@ -170,27 +182,15 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
         ignore_diacritics=args.ignore_diacritics,
         ignore_punctuation=args.ignore_punctuation,
     )
-    report = evaluate_pdf(args.pdf, args.truth, extractor=args.extractor, config=ecfg)
-    # evaluate_pdf re-extracts; align hyp with our cfg for scientific block
     truth = _read(args.truth)
     hyp = doc.text
+    report = evaluate_text(truth, hyp, label=args.label or args.extractor, config=ecfg)
 
     print("── metrics vs truth (three-tier) ──")
-    print(f"  {report}")
-    let_acc = _pct(1 - report.cer_letters.rate)
-    word_acc = _pct(report.word_accuracy)
-    print(f"  Tier 1 - CER (raw strict): {_pct(report.cer.rate)}")
-    print(f"  Tier 2 - CER (letters-only): {_pct(report.cer_letters.rate)} (acc: {let_acc})")
-    print(f"  Tier 1 - WER (raw strict): {_pct(report.wer.rate)} (acc: {word_acc})")
-    from arafix.evaluate import levenshtein
-
-    truth_words = re.findall(r"[\u0621-\u064A\u0671-\u06D30-9\u0660-\u0669]+", truth)
-    hyp_words = re.findall(r"[\u0621-\u064A\u0671-\u06D30-9\u0660-\u0669]+", hyp)
-    clean_wer = None
-    if truth_words:
-        clean_dist = levenshtein(hyp_words, truth_words)
-        clean_wer = clean_dist / len(truth_words)
-        print(f"  Tier 3 - WER (clean words): {_pct(clean_wer)} (acc: {_pct(1 - clean_wer)})")
+    if not report.cer.length:
+        print("Cannot score an empty reference after filtering.", file=sys.stderr)
+        return 2
+    clean_wer = _print_metrics(report, truth, hyp)
     if doc.metadata:
         prod = doc.metadata.get("producer") or "None"
         creat = doc.metadata.get("creator") or "None"
@@ -211,6 +211,7 @@ def _cmd_pdf(args: argparse.Namespace) -> int:
                     "cer": report.cer.rate,
                     "cer_letters_only": report.cer_letters.rate,
                     "wer": report.wer.rate,
+                    "clean_wer": clean_wer,
                     "word_accuracy": report.word_accuracy,
                     "page_confidences": confidences,
                     "metadata": doc.metadata,

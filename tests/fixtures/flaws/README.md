@@ -1,17 +1,13 @@
-# Fixtures: FLAW regression cases
+# FLAW regression fixtures
 
-Cases distilled from `add/arafix_flaws_and_failures_report.md`, adjusted where
-the report string mixed multiple bugs.
+[manifest.json](manifest.json) contains the inputs and expectations for six cases. Run `python -m pytest tests/test_flaws_regression.py` from the repository root.
 
-| ID | Phase | Status (0.9.3) |
-|----|-------|----------------|
-| FLAW_01 | C (page ranges) | **pass** |
-| FLAW_02 | B (lexicon) | **pass** |
-| FLAW_03 | C (currency LTR) | **pass** |
-| FLAW_04 | D (hybrid mojibake) | **pass** |
-| FLAW_07 | B (PF tatweel) | **pass** |
-| FLAW_08 | C (terminal punct) | **pass** |
+| ID | Phase |
+|----|-------|
+| FLAW_01 | C (page ranges) |
+| FLAW_02 | B (lexicon) |
+| FLAW_03 | C (currency LTR) |
+| FLAW_04 | D (hybrid mojibake) |
+| FLAW_07 | B (PF tatweel) |
+| FLAW_08 | C (terminal punct) |
 
-`manifest.json` is the source of truth for automated tests.
-
-**All documented FLAWs are green as of 0.9.3.**

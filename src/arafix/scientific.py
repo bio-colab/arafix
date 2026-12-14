@@ -33,6 +33,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+from .evaluate import levenshtein
 from .normalize import fold_pdf_homoglyphs
 
 __all__ = [
@@ -192,19 +193,7 @@ def _joining_integrity(text: str) -> tuple[float, int, int]:
 
 
 def _levenshtein_distance(s1: str, s2: str) -> int:
-    if s1 == s2:
-        return 0
-    if not s1:
-        return len(s2)
-    if not s2:
-        return len(s1)
-    prev = list(range(len(s2) + 1))
-    for i, c1 in enumerate(s1):
-        curr = [i + 1] * (len(s2) + 1)
-        for j, c2 in enumerate(s2):
-            curr[j + 1] = prev[j] if c1 == c2 else 1 + min(prev[j + 1], curr[j], prev[j])
-        prev = curr
-    return prev[len(s2)]
+    return levenshtein(list(s1), list(s2))
 
 
 def _cer_rate(ref: str, hyp: str) -> float:
@@ -228,7 +217,6 @@ def morphological_continuity(reference: str, hypothesis: str) -> MCSReport:
     letter_fid = 1.0 - _cer_rate(ref_l, hyp_l) if ref_l else 1.0
     letter_fid = max(0.0, min(1.0, letter_fid))
 
-    ref_tok = [w for w in _canon_letters(" ".join(reference.split())).split() if w]
     # token list: split hypothesis/reference on whitespace then strip to letters
     def letter_tokens(s: str) -> list[str]:
         out = []
@@ -530,13 +518,12 @@ def homoglyph_drift(reference: str, hypothesis: str) -> SHDRReport:
     ref_raw = _arabic_letters(reference)
     hyp_raw = letters
     raw_err = _cer_rate(ref_raw, hyp_raw) if ref_raw else 0.0
-    if ref_raw:
-        true_err = _cer_rate(
-            fold_pdf_homoglyphs(ref_raw),
-            fold_pdf_homoglyphs(hyp_raw),
-        )
-    else:
-        true_err = 0.0
+    folded_ref = fold_pdf_homoglyphs(ref_raw)
+    folded_hyp = fold_pdf_homoglyphs(hyp_raw)
+    true_err = (
+        raw_err if (folded_ref, folded_hyp) == (ref_raw, hyp_raw)
+        else _cer_rate(folded_ref, folded_hyp)
+    )
 
     # Aligned substitutions that are homoglyph pairs
     sm = SequenceMatcher(None, list(ref_raw), list(hyp_raw), autojunk=False)

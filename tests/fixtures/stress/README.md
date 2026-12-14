@@ -1,6 +1,6 @@
 # Ultra-Complex Stress Corpus (50 packages / 6 axes)
 
-Target: **arafix ≥ 0.9.3**
+The fixture metadata records the original generation target. Run against the source checkout and record the tested version separately.
 
 | Axis | Theme | Count |
 |------|--------|------:|
@@ -15,7 +15,7 @@ Target: **arafix ≥ 0.9.3**
 
 ```bash
 # Full report (includes 10k-line package)
-python scripts/stress_test_report.py --json-out reports/stress.json
+python scripts/stress_test_report.py --json-out stress.json
 
 # Faster (skip all perf packages)
 python scripts/stress_test_report.py --skip-perf
@@ -23,6 +23,8 @@ python scripts/stress_test_report.py --skip-perf
 # Skip only the 10k block
 python scripts/stress_test_report.py --skip-ultra
 ```
+
+See [the metrics guide](../../../docs/metrics.md) for the denominator of each run.
 
 ## Decision gates
 

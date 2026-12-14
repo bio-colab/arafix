@@ -14,8 +14,9 @@ Thanks for caring about Arabic text integrity.
 
 ```bash
 pip install -e ".[dev]"
-pytest
-ruff check src tests examples
+python -m pytest tests --doctest-modules src/arafix -q
+python -m ruff check src tests examples
+python -m mypy src
 ```
 
 ## Rules of the house
@@ -28,7 +29,11 @@ ruff check src tests examples
 ## PR tips
 
 - Keep diffs focused.
-- Add CHANGELOG notes under a future version heading if you touch user-visible behavior.
+- Add CHANGELOG notes under `Unreleased` if you touch user-visible behavior.
 - Run the suite before pushing.
+
+## Documentation and benchmarks
+
+Run [the examples](docs/usage.md) against the checkout with both PDF engines installed. Include the engine, settings, reference file, edit counts and denominators when updating [the metrics](docs/metrics.md). Keep experimental results separate from regression thresholds. The browser playground uses PDF.js and a separately packaged Python wheel.
 
 License: MIT (see [LICENSE](LICENSE)).

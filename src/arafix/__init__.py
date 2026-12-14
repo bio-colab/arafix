@@ -1,14 +1,10 @@
 """
 arafix — recover broken Arabic text from PDFs.
 
-Graded ladder (not one hammer)::
-
-    0  diagnose()          know before you fix
-    1a fold_simple_forms() presentation forms; keep ligatures atomic
-    2  fix_order()         visual → logical, protect LTR runs
-    1b expand_ligatures()  ﻻ → لا after order is stable
-    3  build_glyph_map()   rebuild from embedded font
-    4  OCR                 last resort (not shipped)
+Text repair diagnoses encoding and order, folds simple presentation forms
+and defers ligature expansion until after reordering. PDF extraction can
+recover unmapped glyphs from embedded fonts before page repair. Image-only
+scans require external OCR.
 
 Quick start::
 
@@ -228,7 +224,7 @@ def read_llm(
     include_page_markers: bool = False,
 ) -> str:
     """
-    استخراج ملف PDF العربي وتجهيزه مباشرةً كسياق فائق النظافة لـ LLMs بتوفير توكنز حتى 45%.
+    يستخرج النص ويهيّئه للنماذج اللغوية. يعتمد عدد الرموز على النص وأداة الترميز.
 
     Quick one-liner:
         >>> import arafix

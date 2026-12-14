@@ -530,7 +530,9 @@ class DocumentResult:
         أدنى ثقة في الصفحات **ذات النص** — أضعف حلقة في السلسلة.
 
         الصفحات شبه الفارغة (غلاف، بياض) كانت تسحب الثقة إلى ٠٫٠ رغم
-        أن متن الكتاب سليم. تُستثنى الصفحات بأقل من ٤٠ محرفاً غير فراغ.
+        أن متن الكتاب سليم. تُستثنى الصفحات الأقصر من ٤٠ محرفاً بعد حذف الفراغات الطرفية
+        إن وُجدت صفحات أطول أو مساوية للحد.
+        وإلا تُحسب أدنى ثقة لجميع الصفحات، وتكون صفراً عند غياب الصفحات.
         """
         substantive = [
             p.repair.confidence
@@ -615,14 +617,9 @@ class DocumentResult:
         include_page_markers: bool = False,
     ) -> str:
         """
-        تصدير النص بأعلى كفاءة لـ LLMs وتقليل استهلاك التوكنز بنسبة تصل إلى 45%.
-
-        المزايا:
-        - استبعاد الترويسات والتذييلات وأرقام الصفحات المتكررة.
-        - وصل الجمل المنكسرة عبر حواف الصفحات.
-        - صياغة هيكلية خفيفة (عناوين Markdown وجداول واضحة).
-        - إزالة التطويل/الكشيدة وتكثيف الفراغات البيضاء المكررة.
-        - خيار تجريد التشكيل الفائض (strip_tashkeel=True) لتوفير أقصى قدر من التوكنز.
+        ينسّق الصفحات اعتماداً على Markdown ويستبعد الترويسات والتذييلات المكتشفة.
+        يزيل optimize_tokens التطويل ويكثف الفراغات. يتحكم strip_tashkeel بالحركات
+        بصورة مستقلة. لا يغيّر include_tables الناتج حالياً.
         """
         import re
 
@@ -672,8 +669,10 @@ def table_to_markdown(rows: list[list[str]]) -> str:
     n = max(len(r) for r in rows)
     norm = [list(r) + [""] * (n - len(r)) for r in rows]
 
+    import re
+
     def esc(c: str) -> str:
-        return c.replace("|", "\\|")
+        return re.sub(r"\r\n?|\n", "<br>", c.replace("|", "\\|"))
 
     lines = ["| " + " | ".join(esc(c) for c in norm[0]) + " |"]
     lines.append("| " + " | ".join("---" for _ in range(n)) + " |")
@@ -717,10 +716,27 @@ class TableResult:
         return buf.getvalue()
 
     def to_dict(self) -> list[dict[str, str]]:
-        """يحول الجدول إلى قائمة قواميس باعتبار الصف الأول ترويسة الأعمدة."""
+        """يستخدم الصف الأول مفاتيح مع لواحق للتكرار وcol_N للأعمدة المفقودة."""
         if not self.rows:
             return []
-        headers = [h.strip() or f"col_{i}" for i, h in enumerate(self.rows[0])]
+        width = max(map(len, self.rows))
+        labels = [h.strip() for h in self.rows[0]]
+        reserved = set(labels)
+        headers = []
+        used: set[str] = set()
+        suffixes: dict[str, int] = {}
+        for i in range(width):
+            label = labels[i] if i < len(labels) else ""
+            base = label or f"col_{i}"
+            key = base
+            if key in used or (not label and key in reserved):
+                suffix = suffixes.get(base, 2)
+                while f"{base}_{suffix}" in reserved or f"{base}_{suffix}" in used:
+                    suffix += 1
+                key = f"{base}_{suffix}"
+                suffixes[base] = suffix + 1
+            headers.append(key)
+            used.add(key)
         out = []
         for r in self.rows[1:]:
             row_dict = {}

@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import re
 import sys
+import unicodedata
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from itertools import zip_longest
 from typing import TYPE_CHECKING
 
 from .normalize import NormalizeConfig, normalize_text
@@ -64,7 +67,7 @@ class EvalConfig:
     #: تجاهل التشكيل. يرفع الدرجة كذباً إن كان مرجعُك مشكولاً.
     ignore_diacritics: bool = False
 
-    #: توحيد صور الألف والتاء المربوطة. للبحث لا للاسترجاع.
+    #: توحيد صور الألف والتاء المربوطة والألف المقصورة.
     ignore_orthographic_variants: bool = False
 
     #: تجاهل الترقيم. **لا تفعّله لتقييم هذه المكتبة**: المحايدات أهشُّ
@@ -77,7 +80,7 @@ class EvalConfig:
 
 @dataclass
 class EditDistance:
-    """مسافةُ تحرير مفصَّلة — العدد وحده لا يقول أين الخلل."""
+    """طول المرجع ومسافة التحرير. إذا كان الطول صفراً فالمعدل صفر والدقة صفر عند وجود إدراجات."""
 
     distance: int
     length: int
@@ -88,6 +91,8 @@ class EditDistance:
 
     @property
     def accuracy(self) -> float:
+        if self.length == 0 and self.distance:
+            return 0.0
         return max(0.0, 1.0 - self.rate)
 
 
@@ -116,15 +121,9 @@ def _myers(a: list, b: list) -> int:
     الفكرة: تُمثَّل حالةُ عمودٍ كاملٍ من المصفوفة بأعدادٍ صحيحة، ويُحسب
     العمود التالي بعملياتٍ بِتّية عليها — لا بحلقةٍ على خلاياه.
 
-    وهنا تنقلب قلّةُ حيلة بايثون فضيلةً: أعدادُه **غير محدودة الدقّة**،
-    فعرضُ «الكلمة» عندنا هو طولُ النمط كلّه (w = m) لا ٦٤ بِتّاً. فعمودٌ
-    من ٣٢٠٠ خلية يُحسب بعشر عملياتٍ على عددٍ من ٣٢٠٠ بِتّ — تُنفَّذ في C
-    داخل مفسّر بايثون. فينقلب O(n·m) إلى O(n) عمليةً كبيرة.
-
-    وهذا ما تفعله RapidFuzz في C++ تحت الغطاء. الفرقُ أننا لا نحتاجها.
-
-    البِتّياتُ هنا كثيفةٌ عمداً وتتبعُ صياغة Hyyrö حرفاً بحرف؛ فالضامنُ
-    ليس وضوحَ السطر بل `levenshtein_reference` والاختبارُ العشوائيّ عليه.
+    يستخدم التنفيذ أعداد بايثون الصحيحة لحفظ متجهات البتات. تزداد كلفة
+    العملية على العدد الكبير مع عرض النمط. لذلك نستخدم التسلسل الأقصر
+    نمطاً، ونقارن المسافة بالتنفيذ المرجعي في الاختبارات.
     """
     m = len(a)
     if m == 0:
@@ -157,30 +156,9 @@ def _myers(a: list, b: list) -> int:
 
 def levenshtein(a: list, b: list) -> int:
     """
-    مسافة ليفنشتاين — **مضبوطة لا تقريبية**، بخوارزمية أوكّونن.
-
-    كانت هذه الدالة تحسب المصفوفة كاملةً: O(n·m). وبنشمارك خارجيّ فضحها،
-    وقياسُنا على صفحةٍ واقعية (٣١٩٥ محرفاً) أكّد: **٢٥٣٦ ms للصفحة**، أي
-    **١٢ دقيقةً ونصفاً لأطروحةٍ من ٣٠٠ صفحة**. أي أن `arafix eval` —
-    وهي الأداة التي أضفناها لنُثبت النزاهة — كانت غير صالحةٍ للاستعمال
-    على الأطاريح التي بُنيت لأجلها.
-
-    والعلاج **خوارزميّ لا تبعيّة**، وقوامه ملاحظتان:
-
-      ١. البادئة واللاحقة المشتركتان لا تُسهمان في المسافة — تُقتطعان
-         بـ O(n) مقارنات.
-      ٢. حسابُ عمودٍ كامل بعملياتٍ بِتّية على عددٍ واحد بدل حلقةٍ على
-         خلاياه (مايرز 1999). وهنا تنقلب قلّةُ حيلة بايثون فضيلةً: أعدادُه
-         غير محدودة الدقّة، فالعمودُ كلُّه عددٌ واحد. انظر `_myers`.
-
-    والنتيجة **مضبوطةٌ** لا تقريبية، والضامنُ اختبارٌ عشوائيّ على آلاف
-    الأزواج ضدّ `levenshtein_reference`.
-
-    وقد قيسَت RapidFuzz (C++) فكانت أسرع ١١× من مايرز — ولم تُؤخَذ.
-    مايرز تُنهي أطروحةً من ٣٠٠ صفحة في ١٫٧ ثانية، والمكسبُ نزولٌ بها إلى
-    ٠٫١٦ — لأحدٍ لا وجود له. وهذه غلطةُ `arafix[ocr]` عينها التي حُذفت
-    في 0.5.0: **تبعيّةٌ لحاجةٍ افتراضية**. فإن ظهر مَن يقيس مُدوَّنةً من
-    آلاف الصفحات، عاد النقاش ومعه رقمُه.
+    يحسب مسافة ليفنشتاين بكلفة واحدة للإدراج والحذف والاستبدال.
+    يحذف البادئة واللاحقة المشتركتين ثم يطبّق خوارزمية مايرز البتّية
+    مستخدماً التسلسل الأقصر نمطاً. يجب أن تقبل عناصر التسلسل التجزئة.
 
     >>> levenshtein(list("المجلات"), list("المجالت"))
     2
@@ -204,11 +182,8 @@ def levenshtein(a: list, b: list) -> int:
 
 def levenshtein_reference(a: list, b: list) -> int:
     """
-    التنفيذ المرجعيّ: مصفوفةٌ كاملة، بطيءٌ وبديهيّ.
-
-    نُبقيه **عمداً** لا للاستعمال بل ليكون محكّاً: خوارزمية أوكّونن
-    أسرع بمراتب وأدقّ ما يقال فيها إنها ذكيّة — والذكاءُ في الكود يُختبَر
-    بالبلاهة. فاختبارٌ عشوائيّ يقارن الاثنين على آلاف الأزواج.
+    تنفيذ مرجعي بالبرمجة الديناميكية للتحقق من نتائج مايرز.
+    يحسب كل خلايا المصفوفة لكنه يحتفظ بالصف السابق والحالي فقط.
     """
     if len(a) < len(b):
         a, b = b, a
@@ -230,6 +205,10 @@ def _prepare(text: str, cfg: EvalConfig) -> str:
             out,
             NormalizeConfig(
                 fold_presentation_forms=False,
+                strip_tatweel=False,
+                strip_zero_width=False,
+                fold_pdf_homoglyphs=False,
+                apply_nfc=False,
                 strip_diacritics=cfg.ignore_diacritics,
                 unify_alef=cfg.ignore_orthographic_variants,
                 unify_taa_marbuta=cfg.ignore_orthographic_variants,
@@ -237,23 +216,25 @@ def _prepare(text: str, cfg: EvalConfig) -> str:
             ),
         )
     if cfg.ignore_punctuation:
-        out = re.sub(r"[^\w\s\u0600-\u06FF]", "", out)
+        out = "".join(ch for ch in out if not unicodedata.category(ch).startswith("P"))
     if cfg.collapse_whitespace:
         out = _WS.sub(" ", out).strip()
     return out
+
+
+def _edits(ref: list, hyp: list) -> EditDistance:
+    return EditDistance(levenshtein(ref, hyp), len(ref))
 
 
 def cer(reference: str, hypothesis: str, config: EvalConfig | None = None) -> EditDistance:
     """معدّل خطأ المحارف."""
     cfg = config or EvalConfig()
     ref, hyp = _prepare(reference, cfg), _prepare(hypothesis, cfg)
-    return EditDistance(levenshtein(list(ref), list(hyp)), len(ref))
+    return _edits(list(ref), list(hyp))
 
 
 def cer_letters_only(reference: str, hypothesis: str) -> EditDistance:
     """معدل خطأ الحروف وحدها دون مسافات أو ترقيم أو أرقام."""
-    import unicodedata
-
     clean_ref = "".join(
         c
         for c in reference
@@ -264,7 +245,7 @@ def cer_letters_only(reference: str, hypothesis: str) -> EditDistance:
         for c in hypothesis
         if "\u0600" <= c <= "\u06FF" and unicodedata.category(c).startswith("L")
     )
-    return EditDistance(levenshtein(list(clean_ref), list(clean_hyp)), len(clean_ref))
+    return _edits(list(clean_ref), list(clean_hyp))
 
 
 def wer(reference: str, hypothesis: str, config: EvalConfig | None = None) -> EditDistance:
@@ -278,7 +259,7 @@ def wer(reference: str, hypothesis: str, config: EvalConfig | None = None) -> Ed
     cfg = config or EvalConfig()
     ref = _prepare(reference, cfg).split()
     hyp = _prepare(hypothesis, cfg).split()
-    return EditDistance(levenshtein(ref, hyp), len(ref))
+    return _edits(ref, hyp)
 
 
 @dataclass
@@ -318,14 +299,16 @@ def evaluate_text(
     """
     يقيس نصّاً مقابل مرجعه، ويسرد أسوأ سطوره.
 
-    سردُ الأسوأ مقصود: المعدّل يقول «٣٪ خطأ» ولا يقول أين. والثلاثةُ
-    الأسوأ تدلّك على النمط في ثوانٍ.
+    تُحاذى الأسطر بعد التحضير. يبدأ رقم السطر من واحد في المرجع، أو في
+    الناتج عند الإدراج. يتجاوز worst=0 تحليل الأسطر ويحافظ على مقاييس النص.
     """
     cfg = config or EvalConfig()
+    ref, hyp = _prepare(reference, cfg), _prepare(hypothesis, cfg)
+    ref_words, hyp_words = ref.split(), hyp.split()
     rep = EvalReport(
         label=label,
-        cer=cer(reference, hypothesis, cfg),
-        wer=wer(reference, hypothesis, cfg),
+        cer=_edits(list(ref), list(hyp)),
+        wer=_edits(ref_words, hyp_words),
         cer_letters=cer_letters_only(reference, hypothesis),
         ref_chars=len(reference),
         hyp_chars=len(hypothesis),
@@ -336,14 +319,28 @@ def evaluate_text(
 
         rep.scientific = scientific_audit(reference, hypothesis, label=label)
 
-    ref_lines = [ln for ln in reference.split("\n") if ln.strip()]
-    hyp_lines = [ln for ln in hypothesis.split("\n") if ln.strip()]
+    if worst <= 0 or ref == hyp:
+        return rep
+
+    def lines(text: str) -> list[tuple[int, str, str]]:
+        return [
+            (number, raw, prepared)
+            for number, raw in enumerate(text.splitlines(), 1)
+            if (prepared := _prepare(raw, cfg))
+        ]
+
+    left, right = lines(reference), lines(hypothesis)
+    matcher = SequenceMatcher(None, [x[2] for x in left], [x[2] for x in right], autojunk=False)
     scored = []
-    for i, (r, h) in enumerate(zip(ref_lines, hyp_lines), 1):
-        d = cer(r, h, cfg)
-        if d.distance:
-            scored.append((d.rate, i, r, h))
-    scored.sort(reverse=True)
+    for tag, i, end_i, j, end_j in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        for a, b in zip_longest(left[i:end_i], right[j:end_j], fillvalue=(0, "", "")):
+            # Insertions use the hypothesis line number. Others use the reference.
+            distance = levenshtein(list(a[2]), list(b[2]))
+            rate = distance / len(a[2]) if a[2] else 1.0
+            scored.append((rate, a[0] or b[0], a[1], b[1]))
+    scored.sort(key=lambda row: -row[0])
     rep.worst_lines = [(i, r, h) for _, i, r, h in scored[:worst]]
     return rep
 

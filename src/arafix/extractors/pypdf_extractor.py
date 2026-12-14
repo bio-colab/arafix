@@ -5,7 +5,7 @@
   ١. يحلّل تيار الرسم (`ContentStream`) ومعاملات التحويل
      (`cm`, `Tm`, `Td`, `TD`, `T*`, `Tf`, `TL`, `Tc`, `Tw`, `Tz`, `Tj`, `TJ`, `'`, `"`).
   ٢. يفكّ جداول `/ToUnicode` (شاملةً `beginbfchar` و`beginbfrange` والرباطات).
-  ٣. يحسب عرض كل جليف بدقّة من مصفوفات `/W` أو `/Widths` أو جدول `hmtx`.
+  ٣. يقدّر عرض الجليف من مصفوفات `/W` أو `/Widths` أو جدول `hmtx`.
   ٤. يطبّق نفس خوارزمية ربط الحركات الهندسي وتحليل البنية (`analyze_layout`).
   ٥. يستخرج بايتات الخطوط المضمَّنة لدعم الدرجة ٣ (`cmap`/`GSUB`).
 """
@@ -46,8 +46,9 @@ def _decode_utf16be_hex(hex_bytes: bytes) -> str:
     if len(s) in (5, 6):
         try:
             cp = int(s, 16)
-            if 0 <= cp <= 0x10FFFF:
+            if 0 <= cp <= 0x10FFFF and not 0xD800 <= cp <= 0xDFFF:
                 return chr(cp)
+            return ""
         except Exception:
             return ""
     if len(s) % 2 == 1:
@@ -62,9 +63,9 @@ def _decode_utf16be_hex(hex_bytes: bytes) -> str:
         return chr(raw[0])
     if len(raw) % 2 == 0:
         try:
-            return raw.decode("utf-16-be", errors="surrogatepass")
-        except Exception:
-            pass
+            return raw.decode("utf-16-be")
+        except UnicodeDecodeError:
+            return ""
     return "".join(chr(b) for b in raw)
 
 
@@ -93,14 +94,13 @@ def _parse_tounicode_cmap(cmap_bytes: bytes) -> tuple[dict[int, str], int]:
                 continue
             if single_dst is not None:
                 base_str = _decode_utf16be_hex(single_dst)
-                if len(base_str) == 1:
-                    base_cp = ord(base_str)
-                    for offset in range(end_code - start_code + 1):
-                        mapping[start_code + offset] = chr(base_cp + offset)
-                elif base_str:
+                if base_str:
                     prefix, last_ch = base_str[:-1], ord(base_str[-1])
                     for offset in range(end_code - start_code + 1):
-                        mapping[start_code + offset] = prefix + chr(last_ch + offset)
+                        cp = last_ch + offset
+                        if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                            break
+                        mapping[start_code + offset] = prefix + chr(cp)
             elif array_dst is not None:
                 items = _HEX_TOKEN_RE.findall(array_dst)
                 for offset, item_hex in enumerate(items):
@@ -299,8 +299,12 @@ class PyPDFExtractor(Extractor):
     def _build_font_info(
         self,
         font_ref: Any,
-        fallback_cmaps: dict[str, dict[int, str]],
+        font_cache: dict[tuple[int, int], _FontInfo],
     ) -> _FontInfo:
+        # Only the same PDF font object may reuse a character map.
+        key = (font_ref.idnum, font_ref.generation) if hasattr(font_ref, "idnum") else None
+        if key is not None and key in font_cache:
+            return font_cache[key]
         fdict = self._deref(font_ref)
         if not isinstance(fdict, dict):
             return _FontInfo("Unknown", False, {}, {})
@@ -321,14 +325,6 @@ class PyPDFExtractor(Extractor):
                 to_unicode.update(parsed_map)
                 if code_bytes == 2:
                     is_two_byte = True
-
-        # مشاركة ToUnicode التراكمية لنفس عائلة الخط عبر الصفحات (لإنقاذ الخطوط الفرعية الناقصة)
-        canon_key = re.sub(r"^[A-Z]{6}\+", "", base_font)
-        if to_unicode:
-            shared = fallback_cmaps.setdefault(canon_key, {})
-            for k, v in to_unicode.items():
-                if k not in shared:
-                    shared[k] = v
 
         widths: dict[int, float] = {}
         default_width = 500.0
@@ -366,13 +362,7 @@ class PyPDFExtractor(Extractor):
                     gm = build_glyph_map(font_bytes, base_font)
                     embedded_map = gm.by_id
 
-        # تعويض المحارف المفقودة من خريطة نفس الخط في صفحات سابقة إن لم تتوفر في الجداول
-        if canon_key in fallback_cmaps:
-            for k, v in fallback_cmaps[canon_key].items():
-                if k not in to_unicode:
-                    to_unicode[k] = v
-
-        return _FontInfo(
+        info = _FontInfo(
             base_font=base_font,
             is_two_byte=is_two_byte,
             to_unicode=to_unicode,
@@ -381,10 +371,14 @@ class PyPDFExtractor(Extractor):
             embedded_map=embedded_map,
         )
 
+        if key is not None:
+            font_cache[key] = info
+        return info
+
     def _collect_page_fonts(
         self,
         resources: Any,
-        fallback_cmaps: dict[str, dict[int, str]],
+        font_cache: dict[tuple[int, int], _FontInfo],
     ) -> dict[str, _FontInfo]:
         res = self._deref(resources)
         if not isinstance(res, dict):
@@ -394,7 +388,7 @@ class PyPDFExtractor(Extractor):
             return {}
         fonts: dict[str, _FontInfo] = {}
         for k, v in font_res.items():
-            fonts[str(k)] = self._build_font_info(v, fallback_cmaps)
+            fonts[str(k)] = self._build_font_info(v, font_cache)
         return fonts
 
     def _page_has_images(self, resources: Any) -> bool:
@@ -437,11 +431,11 @@ class PyPDFExtractor(Extractor):
         page: Any,
         reader: Any,
         page_height: float,
-        fallback_cmaps: dict[str, dict[int, str]],
+        font_cache: dict[tuple[int, int], _FontInfo],
     ) -> tuple[list[dict[str, Any]], list[str]]:
         from pypdf.generic import ContentStream
 
-        fonts = self._collect_page_fonts(page.get("/Resources"), fallback_cmaps)
+        fonts = self._collect_page_fonts(page.get("/Resources"), font_cache)
         font_names = sorted({f.base_font for f in fonts.values() if f.base_font})
 
         try:
@@ -655,7 +649,7 @@ class PyPDFExtractor(Extractor):
             layout_config=self.layout_config,
         )
 
-        fallback_cmaps: dict[str, dict[int, str]] = {}
+        font_cache: dict[tuple[int, int], _FontInfo] = {}
         all_page_traces: list[tuple[int, float, float, list[str], bool, list[dict[str, Any]]]] = []
 
         for idx, page in enumerate(reader.pages):
@@ -664,7 +658,7 @@ class PyPDFExtractor(Extractor):
             width = float(box.width) if box else 595.0
             height = float(box.height) if box else 842.0
             has_images = self._page_has_images(page.get("/Resources"))
-            traces, fonts = self._build_page_traces(page, reader, height, fallback_cmaps)
+            traces, fonts = self._build_page_traces(page, reader, height, font_cache)
             all_page_traces.append((number, width, height, fonts, has_images, traces))
 
         repeated_keys: set[tuple] = set()

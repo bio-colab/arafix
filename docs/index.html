@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>arafix Web Studio — منصة استخراج وإصلاح الـ PDF العربي في المتصفح</title>
-  <meta name="description" content="استخراج وإصلاح ملفات PDF والنصوص العربية المعكوسة والمشوهة في متصفحك محلياً 100% عبر WebAssembly والذكاء الهندسي">
+  <meta name="description" content="تجربة إصلاح النص العربي في المتصفح باستخدام PDF.js وPyodide وarafix">
   
   <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -861,7 +861,7 @@
         <div class="brand-logo">ع</div>
         <div>
           <span class="brand-title">arafix Studio</span>
-          <span class="brand-badge">v1.2.0 WebAssembly</span>
+          <span class="brand-badge">WebAssembly</span>
         </div>
       </a>
       <div class="nav-links">
@@ -880,13 +880,13 @@
   <main class="main-content">
     
     <div class="hero-banner">
-      <h1 class="hero-title">استرجاع وتصحيح الـ PDF العربي <span>في المتصفح فوراً</span></h1>
+      <h1 class="hero-title">استرجاع النص العربي <span>في المتصفح</span></h1>
       <p class="hero-desc">
-        المنصة التفاعلية الحية لمكتبة <strong>arafix</strong>. ارفع أي ملف PDF عربي أو الصق نصاً معطوباً، وشاهد الاستخراج والتصحيح اللحظي للأشكال السياقية والانعكاس البصري مع حماية الأرقام واللاتينية محلياً 100%.
+        جرّب إصلاح نص منسوخ أو اختر ملف PDF له طبقة نصية. يستخرج PDF.js النص ثم تعالجه مكتبة arafix. تختلف هذه الطريقة عن محركات بايثون المحلية، ولا تتضمن قراءة الصور ضوئياً.
       </p>
       <div class="privacy-tag">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>
-        خصوصية وأمان 100%: تتم المعالجة بالكامل داخل جهازك دون إرسال أي حرف أو ملف لخوادم خارجية
+        تجري معالجة النص داخل المتصفح. يتطلب تحميل الأدوات اتصالاً بالشبكة وقد تُحمّل الحزمة من PyPI إذا تعذّر فتح النسخة المرفقة.
       </div>
     </div>
 
@@ -911,7 +911,7 @@
         <span>✍️ إصلاح النصوص السريعة</span>
       </button>
       <button class="pill-btn" onclick="switchView('benchView')">
-        <span>🏆 المقارنة المعيارية (SOTA)</span>
+        <span>نتائج القياس</span>
       </button>
       <button class="pill-btn" onclick="switchView('devView')">
         <span>💻 دليل الاستخدام البرمجي</span>
@@ -970,7 +970,7 @@
         <div class="pane">
           <div class="pane-header">
             <div class="pane-title">
-              <span>✅ النص بعد إصلاح arafix (سليم وقابل للبحث والذكاء الاصطناعي)</span>
+              <span>النص بعد معالجة arafix</span>
             </div>
             <div style="display: flex; gap: 0.5rem;">
               <button class="copy-btn" onclick="copyId('repairedPdfText')">نسخ السليم</button>
@@ -1087,88 +1087,26 @@
     <div class="view-section" id="benchView">
       <div class="bench-card">
         <div class="bench-title">
-          <span>🏆 المقارنة المعيارية المفتوحة متعددة المحركات (Cross-Engine SOTA)</span>
+          <span>نتائج تشغيل بايثون على ملفين مرجعيين</span>
         </div>
         <p class="bench-desc">
-          مقاسة على وثيقة رسمية واقعية (<a href="https://github.com/bio-colab/arafix/blob/main/tests/fixtures/real_pdf_narrative/iraq_constitution.pdf" target="_blank" style="color: var(--accent);">iraq_constitution.pdf</a>) مقابل حقيقة أرضية محققة بشرياً بنسبة 100%:
+          تخص الأرقام نسخة المصدر المحلية بإعداداتها الافتراضية في 15 ديسمبر 2026.
+          يختلف مسار المتصفح عن هذا القياس. النسب الأقل تعني أخطاء أقل.
+          <a href="https://github.com/bio-colab/arafix/blob/main/docs/metrics.md">المرجع وطريقة إعادة القياس</a>
         </p>
         <div class="table-container">
           <table class="bench-table">
             <thead>
               <tr>
-                <th>المستخرج / الحل</th>
-                <th>CER (كامل)</th>
-                <th>CER (حروف فقط)</th>
-                <th>WER (خطأ الكلمات)</th>
-                <th>دقة الكلمات (Word Acc)</th>
-                <th>السرعة</th>
+                <th scope="col">الملف</th>
+                <th scope="col">خطأ المحارف CER</th>
+                <th scope="col">خطأ الحروف العربية فقط</th>
+                <th scope="col">خطأ الكلمات WER</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><strong>Raw PyMuPDF (خام)</strong></td>
-                <td>66.06%</td>
-                <td>64.89%</td>
-                <td>99.40%</td>
-                <td>0.60%</td>
-                <td>112.3 ms</td>
-              </tr>
-              <tr>
-                <td><strong>pdfplumber</strong></td>
-                <td>101.91%</td>
-                <td>79.50%</td>
-                <td>100.48%</td>
-                <td>0.00%</td>
-                <td>357.4 ms</td>
-              </tr>
-              <tr>
-                <td><strong>pdfplumber + reshaper + bidi</strong></td>
-                <td>99.15%</td>
-                <td>99.97%</td>
-                <td>98.92%</td>
-                <td>1.08%</td>
-                <td>389.9 ms</td>
-              </tr>
-              <tr>
-                <td><strong>PyMuPDF + reshaper + bidi</strong></td>
-                <td>97.70%</td>
-                <td>99.97%</td>
-                <td>101.68%</td>
-                <td>0.00%</td>
-                <td>143.7 ms</td>
-              </tr>
-              <tr>
-                <td><strong>PyMuPDF + arabic-repair</strong></td>
-                <td>65.83%</td>
-                <td>64.33%</td>
-                <td>91.22%</td>
-                <td>8.78%</td>
-                <td>120.0 ms</td>
-              </tr>
-              <tr>
-                <td><strong>pdfminer.six</strong></td>
-                <td>103.74%</td>
-                <td>79.55%</td>
-                <td>116.49%</td>
-                <td>0.00%</td>
-                <td>470.4 ms</td>
-              </tr>
-              <tr class="highlight">
-                <td><strong>arafix (الافتراضي) ✨</strong></td>
-                <td><strong>2.15%</strong></td>
-                <td><strong>0.82%</strong></td>
-                <td><strong>13.48%</strong></td>
-                <td><strong>86.52%</strong></td>
-                <td>315.7 ms</td>
-              </tr>
-              <tr class="highlight">
-                <td><strong>arafix (بإدراك التخطيط) 🚀</strong></td>
-                <td><strong>2.15%</strong></td>
-                <td><strong>0.82%</strong></td>
-                <td><strong>13.48%</strong></td>
-                <td><strong>86.52%</strong></td>
-                <td><strong>285.8 ms</strong></td>
-              </tr>
+              <tr><td dir="ltr">file.pdf</td><td>1.35%</td><td>0.02%</td><td>1.55%</td></tr>
+              <tr><td dir="ltr">iraq_constitution.pdf</td><td>2.07%</td><td>0.82%</td><td>12.52%</td></tr>
             </tbody>
           </table>
         </div>
@@ -1189,11 +1127,10 @@
 
         <div class="tab-pane active" id="tab0">
           <pre><code># تثبيت النواة النقية (بدون أي تبعيات خارجية - stdlib only):
-pip install arafix
+python -m pip install arafix</code></pre>
+          <pre><code>import arafix
 
-import arafix
-
-# إصلاح أي نص معطوب فورياً:
+# تجربة إصلاح نص معكوس:
 broken = "ةيبرعلا ةغللا 123"
 clean = arafix.fix(broken)
 print(clean)
@@ -1202,28 +1139,24 @@ print(clean)
 
         <div class="tab-pane" id="tab1">
           <pre><code># تثبيت مع دعم PDF:
-pip install "arafix[pdf]"
+python -m pip install "arafix[pdf]"</code></pre>
+          <pre><code>import arafix
 
-import arafix
-
-# 1. استخراج نص كامل سليم بسطر واحد:
-text = arafix.read("thesis.pdf")
-
-# 2. استخراج مستند Markdown مهيكل مع العناوين والجداول:
-md = arafix.read_markdown("thesis.pdf")
-
-# 3. استخراج سياق فائق النقاء لـ LLMs بتوفير توكنز حتى 45%:
-llm_ctx = arafix.read_llm("thesis.pdf", strip_tashkeel=True)</code></pre>
+# استخراج واحد لثلاثة مخرجات
+doc = arafix.extract_pdf("thesis.pdf")
+text = doc.text
+md = doc.to_markdown()
+llm_ctx = doc.to_llm_text(strip_tashkeel=True)</code></pre>
         </div>
 
         <div class="tab-pane" id="tab2">
           <pre><code># استخراج ملف PDF مباشرة من الطرفية:
-arafix document.pdf -o out.txt
+arafix extract document.pdf -o out.txt
 
 # استخراج كـ Markdown مع الجداول:
-arafix extract report.pdf --format markdown --tables -o report.md
+arafix extract report.pdf --format markdown -o report.md
 
-# تشخيص العيوب الجنائية لملف PDF:
+# تشخيص مشكلات النص لملف PDF:
 arafix diagnose thesis.pdf -v</code></pre>
         </div>
       </div>
@@ -1237,7 +1170,7 @@ arafix diagnose thesis.pdf -v</code></pre>
       <br>
       <a href="https://github.com/bio-colab/arafix">المستودع على GitHub</a> • 
       <a href="https://pypi.org/project/arafix/">حزمة PyPI</a> • 
-      <a href="https://github.com/bio-colab/arafix/blob/main/docs/metrics.md">المعايير والتقييم العلمي SOTA</a>
+      <a href="https://github.com/bio-colab/arafix/blob/main/docs/metrics.md">المقاييس والتقييم العلمي</a>
     </p>
   </footer>
 
@@ -1346,7 +1279,7 @@ arafix diagnose thesis.pdf -v</code></pre>
       }
       if (isDone) {
         document.getElementById('statusSpinner').style.display = 'none';
-        document.getElementById('statusBadge').innerText = '✅ arafix v1.2.0 جاهز محلياً';
+        document.getElementById('statusBadge').innerText = '✅ مكتبة arafix جاهزة';
       }
     }
 
@@ -1361,7 +1294,7 @@ arafix diagnose thesis.pdf -v</code></pre>
         await pyodide.loadPackage("micropip");
         const micropip = pyodide.pyimport("micropip");
 
-        updateStatus("جاري تثبيت arafix v1.2.0 في المتصفح...", 75);
+        updateStatus("جارٍ تحميل arafix في المتصفح...", 75);
         let installed = false;
         try {
           // جلب العجلة المحدثة فوراً من نفس نطاق الموقع
@@ -1415,7 +1348,7 @@ def py_repair(text, mode="fix"):
 `);
 
         arafixReady = true;
-        updateStatus("النواة العملاقة v1.2.0 نشطة محلياً 100% ⚡", 100, true);
+        updateStatus("مكتبة arafix جاهزة لمعالجة النص في المتصفح", 100, true);
 
         // إذا كان هناك نص في مربع النص، أعد إصلاحه بالنواة الكاملة
         const cur = document.getElementById('inputText').value;

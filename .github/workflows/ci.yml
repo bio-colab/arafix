@@ -22,9 +22,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python: ["3.10", "3.11", "3.12", "3.13"]
         os: [ubuntu-latest]
         include:
+          # Python 3.9 is unavailable on the Ubuntu 26.04 runner.
+          - python: "3.9"
+            os: ubuntu-22.04
           - python: "3.12"
             os: windows-latest
           - python: "3.12"
@@ -57,7 +60,7 @@ jobs:
       - name: النواة تعمل بلا تبعيّات — وهذا وعدٌ يُختبَر
         # الدرجات ٠–٢ يجب أن تعمل في بيئةٍ مقيّدة بلا PyMuPDF ولا fontTools.
         # وعدٌ بلا اختبارٍ ليس وعداً، ولذلك نُنشئ بيئةً عاريةً ونتحقق.
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           python -m venv /tmp/bare
           /tmp/bare/bin/pip install --quiet .

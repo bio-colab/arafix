@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 
@@ -5,7 +6,12 @@ import pytest
 
 import arafix
 from arafix.evaluate import EvalConfig, cer, evaluate_text, wer
-from scripts import eval_unified
+
+_script = Path(__file__).resolve().parents[1] / "scripts" / "eval_unified.py"
+_spec = importlib.util.spec_from_file_location("eval_unified", _script)
+assert _spec is not None and _spec.loader is not None
+eval_unified = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(eval_unified)
 
 
 @pytest.mark.parametrize("metric", [cer, wer])

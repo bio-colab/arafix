@@ -1,6 +1,10 @@
 
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from arafix.noise import GeometricNoiseConfig, GeometricNoiseFilter
 
 
@@ -122,10 +126,6 @@ def test_dark_rotated_watermark_conservatively_kept():
 # The filter is public API over free-form span mappings. Malformed
 # physical evidence must read as "no evidence" (keep), never crash
 # and never drop; out-of-range config must refuse loudly.
-
-import math
-
-import pytest
 
 
 def test_malformed_size_kept_not_crash():

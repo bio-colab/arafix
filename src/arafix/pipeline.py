@@ -276,10 +276,10 @@ class PipelineConfig:
         audit_value = getattr(self.audit_mode, "value", self.audit_mode)
         if audit_value not in ("off", "summary", "full"):
             raise ValueError(f"audit_mode={self.audit_mode!r} not off/summary/full")
-        if self.lexicon is not None:
-            if isinstance(self.lexicon, (str, bytes)) or not hasattr(
-                    self.lexicon, "__iter__"):
-                raise ValueError("lexicon must be an iterable of words, not a string")
+        if self.lexicon is not None and (
+                isinstance(self.lexicon, (str, bytes))
+                or not hasattr(self.lexicon, "__iter__")):
+            raise ValueError("lexicon must be an iterable of words, not a string")
         if not isinstance(self.thresholds, dict):
             raise ValueError("thresholds must be a dict")
         _validated_thresholds(self.thresholds)

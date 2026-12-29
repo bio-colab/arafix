@@ -278,7 +278,7 @@ def separate_fused_presentation_forms(text: str) -> str:
                     else:
                         valid_next = (
                             next_form in (JoiningForm.INITIAL, JoiningForm.ISOLATED)
-                            and next_base
+                            and bool(next_base)
                             and unicodedata.category(next_base[0]).startswith("L")
                             and next_c not in ' \t\r\n،.؛:!?()[]"«»'
                         )

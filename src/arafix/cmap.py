@@ -287,8 +287,13 @@ def _parse_cmap_subtable(sub: bytes) -> dict[int, int]:
                 break
             start_cp, end_cp, start_gid = struct.unpack(">III", sub[pos : pos + 12])
             pos += 12
-            if end_cp - start_cp > 0x10000:
+            if end_cp - start_cp > 0x10000 or start_cp > 0x10FFFF:
                 continue
+            end_cp = min(end_cp, 0x10FFFF)
+            # Total entries are bounded by the Unicode space itself;
+            # a crafted subtable must not amplify past it.
+            if len(res) + (end_cp - start_cp + 1) > 0x110000:
+                break
             for cp in range(start_cp, end_cp + 1):
                 gid = start_gid + (cp - start_cp)
                 if gid != 0:
@@ -343,7 +348,12 @@ def _parse_coverage(data: bytes, offset: int) -> list[int]:
             start_g, end_g, _start_cov = struct.unpack(">HHH", data[pos : pos + 6])
             pos += 6
             if end_g >= start_g:
-                glyphs.extend(range(start_g, end_g + 1))
+                # Glyph ids are u16; coverage beyond that space is
+                # amplification, truncate at the cap.
+                room = 0x10000 - len(glyphs)
+                if room <= 0:
+                    break
+                glyphs.extend(range(start_g, min(end_g, start_g + room - 1) + 1))
         return glyphs
     return []
 
@@ -363,11 +373,22 @@ def _parse_gsub_subtable(
     if st_off + 4 > len(gsub):
         return single_rules, multi_rules, lig_rules
 
-    if l_type == 7:
-        if st_off + 8 > len(gsub):
+    # Extension subtables (type 7) wrap another subtable. Follow the
+    # chain iteratively with a depth cap: a crafted font can point a
+    # subtable at itself or chain thousands deep, and recursion on
+    # untrusted bytes is a crash, not a parse.
+    depth = 0
+    while l_type == 7:
+        if st_off + 8 > len(gsub) or depth >= 8:
             return single_rules, multi_rules, lig_rules
         _fmt, ext_type, ext_rel = struct.unpack(">HHI", gsub[st_off : st_off + 8])
-        return _parse_gsub_subtable(gsub, st_off + ext_rel, ext_type)
+        if ext_rel == 0:
+            return single_rules, multi_rules, lig_rules
+        st_off += ext_rel
+        l_type = ext_type
+        depth += 1
+        if st_off + 4 > len(gsub):
+            return single_rules, multi_rules, lig_rules
 
     if l_type == 1:
         fmt, cov_rel = struct.unpack(">HH", gsub[st_off : st_off + 4])

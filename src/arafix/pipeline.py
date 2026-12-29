@@ -43,13 +43,19 @@ from .audit import (
     sha256_text,
 )
 from .context import DocumentContext
-from .diagnose import DEFAULT_THRESHOLDS, detect_mojibake, detect_visual_order, diagnose
+from .diagnose import (
+    DEFAULT_THRESHOLDS,
+    _validated_thresholds,
+    detect_mojibake,
+    detect_visual_order,
+    diagnose,
+)
 from .evidence import (
     CandidateGenerator,
     EvidenceFusion,
     NegativeEvidenceModel,
 )
-from .extractors import get_extractor
+from .extractors import REGISTRY as _EXTRACTOR_REGISTRY, get_extractor
 from .hygiene import (
     collapse_midword_spaces,
     count_artifacts,
@@ -233,6 +239,48 @@ class PipelineConfig:
     candidate_generator: CandidateGenerator | None = None
     evidence_fusion: EvidenceFusion | None = None
     negative_evidence: NegativeEvidenceModel | None = None
+
+    def __post_init__(self) -> None:
+        # Composition errors refuse at construction, not late on the
+        # PDF path or silently on the text path.
+        if not isinstance(self.normalize, NormalizeConfig):
+            raise ValueError("normalize must be a NormalizeConfig")
+        if not isinstance(self.reorder, ReorderConfig):
+            raise ValueError("reorder must be a ReorderConfig")
+        if not isinstance(self.layout_config, LayoutConfig):
+            raise ValueError("layout_config must be a LayoutConfig")
+        if self.geometric_noise is not None and not isinstance(
+                self.geometric_noise, GeometricNoiseConfig):
+            raise ValueError("geometric_noise must be a GeometricNoiseConfig or None")
+        bool_fields = (
+            "enable_mojibake_fix", "enable_normalize", "enable_reorder",
+            "enable_hygiene", "enable_lam_alef_repair", "use_core_lexicon",
+            "harvest_document_lexicon", "force_reorder", "rescue_mixed_lines",
+            "forward_flank_marks", "repair_per_block", "enable_spacing_repair",
+            "enable_pdf_confusion_repair", "preserve_spatial_bboxes",
+            "enable_context_scoring",
+        )
+        for name in bool_fields:
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"{name} must be bool, got {getattr(self, name)!r}")
+        if self.confidence_mode not in ("classic", "density"):
+            raise ValueError(f"confidence_mode={self.confidence_mode!r} not classic/density")
+        if self.layout not in ("auto", "linear", "columns", "full"):
+            raise ValueError(f"layout={self.layout!r} not auto/linear/columns/full")
+        if self.extractor != "auto" and self.extractor not in _EXTRACTOR_REGISTRY:
+            raise ValueError(
+                f"extractor={self.extractor!r} not auto or registered "
+                f"({', '.join(sorted(_EXTRACTOR_REGISTRY))})")
+        audit_value = getattr(self.audit_mode, "value", self.audit_mode)
+        if audit_value not in ("off", "summary", "full"):
+            raise ValueError(f"audit_mode={self.audit_mode!r} not off/summary/full")
+        if self.lexicon is not None:
+            if isinstance(self.lexicon, (str, bytes)) or not hasattr(
+                    self.lexicon, "__iter__"):
+                raise ValueError("lexicon must be an iterable of words, not a string")
+        if not isinstance(self.thresholds, dict):
+            raise ValueError("thresholds must be a dict")
+        _validated_thresholds(self.thresholds)
 
 
 def harvest_document_lexicon(texts: Iterable[str]) -> set[str]:

@@ -116,3 +116,57 @@ def test_dark_rotated_watermark_conservatively_kept():
         "شعار داكن مائل", color=(0.1, 0.1, 0.1),
         direction=(0.9, -0.43), size=30.0)])
     assert n == 0
+
+
+# --- Malformed-boundary regressions (Blood port-as-audit, 2026-12-29) ---
+# The filter is public API over free-form span mappings. Malformed
+# physical evidence must read as "no evidence" (keep), never crash
+# and never drop; out-of-range config must refuse loudly.
+
+import math
+
+import pytest
+
+
+def test_malformed_size_kept_not_crash():
+    s = span("WATERMARK", color=(0.8, 0.8, 0.8), direction=(0.7, 0.7), size="big")
+    assert F.should_drop(s) == (False, "")
+
+
+def test_nan_and_negative_size_kept():
+    for bad in (math.nan, -5.0, math.inf):
+        s = span("WATERMARK", color=(0.8, 0.8, 0.8), direction=(0.7, 0.7), size=bad)
+        assert F.should_drop(s) == (False, ""), bad
+
+
+def test_corrupt_chars_skipped_not_crash():
+    s = span("AB", color=(0.8, 0.8, 0.8), direction=(0.7, 0.7), size=24.0)
+    s["chars"] = [(0x110000,), 65, (ord("A"),), None, ("x",)]
+    assert GeometricNoiseFilter.span_text(s) == "A"
+    assert F.should_drop(s)[0] is True  # surviving evidence still drops
+
+
+def test_out_of_range_color_is_no_evidence():
+    for color in ((2.0, 2.0, 2.0), (math.nan,) * 3, (-0.5, -0.5, -0.5)):
+        s = span("WATERMARK", color=color, direction=(0.7, 0.7), size=24.0)
+        assert F.should_drop(s) == (False, ""), color
+
+
+def test_infinite_bbox_repeat_key_none_not_crash():
+    s = span("AB", bbox=(0.0, 0.0, math.inf, 20.0))
+    assert F._repeat_key(s) is None
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"light_gray_min": 2.0},
+    {"light_gray_min": -1.0},
+    {"light_gray_min": math.nan},
+    {"gray_tolerance": -0.1},
+    {"min_rotation_degrees": -5.0},
+    {"min_rotation_degrees": 181.0},
+    {"min_watermark_size": -1.0},
+    {"position_quantum": math.inf},
+])
+def test_out_of_range_config_refused(kwargs):
+    with pytest.raises(ValueError):
+        GeometricNoiseConfig(**kwargs)

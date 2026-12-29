@@ -35,6 +35,23 @@ class GeometricNoiseConfig:
     #: single-pass and enabled by default.
     remove_repeated_short_spans: bool = False
 
+    def __post_init__(self) -> None:
+        # Out-of-range thresholds silently invert the filter's meaning
+        # (e.g. negative min rotation makes horizontal text "rotated"),
+        # so refuse them loudly instead of misjudging every span.
+        ranges = (
+            ("min_rotation_degrees", self.min_rotation_degrees, 0.0, 180.0),
+            ("light_gray_min", self.light_gray_min, 0.0, 1.0),
+            ("gray_tolerance", self.gray_tolerance, 0.0, 1.0),
+            ("min_watermark_size", self.min_watermark_size, 0.0, math.inf),
+            ("position_quantum", self.position_quantum, 0.0, math.inf),
+            ("angle_quantum_degrees", self.angle_quantum_degrees, 0.0, math.inf),
+        )
+        for name, value, lo, hi in ranges:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value) or not lo <= value <= hi:
+                raise ValueError(f"{name}={value!r} outside [{lo}, {hi}]")
+
 
 class GeometricNoiseFilter:
     """Classify PDF text-trace spans using physical, not linguistic, evidence."""
@@ -45,7 +62,15 @@ class GeometricNoiseFilter:
     @staticmethod
     def span_text(span: Mapping) -> str:
         chars = span.get("chars") or ()
-        return "".join(chr(c[0]) for c in chars).strip()
+        out = []
+        for c in chars:
+            try:
+                cp = c[0]
+            except (TypeError, IndexError, KeyError):
+                continue
+            if isinstance(cp, int) and 0 <= cp <= 0x10FFFF:
+                out.append(chr(cp))
+        return "".join(out).strip()
 
     @staticmethod
     def _color(span: Mapping) -> tuple[float, float, float] | None:
@@ -53,17 +78,21 @@ class GeometricNoiseFilter:
         if not color or len(color) < 3:
             return None
         try:
-            return float(color[0]), float(color[1]), float(color[2])
+            rgb = float(color[0]), float(color[1]), float(color[2])
         except (TypeError, ValueError):
             return None
+        if not all(math.isfinite(v) and 0.0 <= v <= 1.0 for v in rgb):
+            return None
+        return rgb
 
     @staticmethod
     def _angle_degrees(span: Mapping) -> float:
         direction = span.get("dir") or (1.0, 0.0)
         try:
-            return abs(math.degrees(math.atan2(float(direction[1]), float(direction[0]))))
+            angle = abs(math.degrees(math.atan2(float(direction[1]), float(direction[0]))))
         except (TypeError, ValueError, ZeroDivisionError):
             return 0.0
+        return angle if math.isfinite(angle) else 0.0
 
     def is_light_gray(self, span: Mapping) -> bool:
         color = self._color(span)
@@ -98,7 +127,7 @@ class GeometricNoiseFilter:
                 self._quantize(y1),
                 aq,
             )
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
 
     def repeated_keys(self, pages: Iterable[Sequence[Mapping]]) -> set[tuple]:
@@ -121,7 +150,12 @@ class GeometricNoiseFilter:
         repeated = bool(repeated_keys and self._repeat_key(span) in repeated_keys)
         gray = self.is_light_gray(span)
         rotated = self.is_rotated(span)
-        size = float(span.get("size") or 0.0)
+        try:
+            size = float(span.get("size") or 0.0)
+        except (TypeError, ValueError):
+            size = 0.0
+        if not math.isfinite(size) or size < 0.0:
+            size = 0.0
 
         if gray and rotated and (size >= self.config.min_watermark_size or repeated):
             return True, "light-gray-rotated"

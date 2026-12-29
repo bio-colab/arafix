@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import statistics
 from dataclasses import dataclass, field
@@ -42,6 +43,14 @@ __all__ = [
 
 ReadingOrder = Literal["rtl", "ltr"]
 LayoutMode = Literal["auto", "linear", "columns", "full"]
+
+
+def _finite_glyphs(glyphs: list[Glyph]) -> list[Glyph]:
+    """Drop glyphs with non-finite coordinates: corrupt extraction
+    evidence, not a reason to destroy or shift column detection."""
+    return [g for g in glyphs
+            if isinstance(g.x, (int, float)) and isinstance(g.y, (int, float))
+            and math.isfinite(g.x) and math.isfinite(g.y)]
 
 _HEADING_PREFIX = re.compile(
     r"^(?:الفصل|الباب|القسم|المبحث|المطلب|المادة|الجزء|Chapter|Section|"
@@ -414,6 +423,39 @@ class LayoutConfig:
     glyph_space_min_factor: float = 0.42
     glyph_space_max_factor: float = 1.05
 
+    def __post_init__(self) -> None:
+        # Out-of-range config silently inverts decisions (NaN gutter
+        # ratio makes every letter gap a gutter), so refuse loudly.
+        ranges = {
+            "gutter_ratio": (0.0, 1.0),
+            "min_side_fraction": (0.0, 0.5),
+            "header_band": (0.0, 1.0),
+            "footer_band": (0.0, 1.0),
+            "max_table_cell_width_ratio": (0.0, 1.0),
+            "glyph_space_percentile": (0.0, 1.0),
+            "min_gutter_pt": (0.0, math.inf),
+            "line_tolerance_factor": (0.0, math.inf),
+            "word_gap_factor": (0.0, math.inf),
+            "glyph_space_k": (0.0, math.inf),
+            "glyph_space_min_factor": (0.0, math.inf),
+            "glyph_space_max_factor": (0.0, math.inf),
+        }
+        for name, (lo, hi) in ranges.items():
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(value) or not lo <= value <= hi:
+                raise ValueError(f"LayoutConfig.{name}={value!r} outside [{lo}, {hi}]")
+        if self.glyph_space_min_factor > self.glyph_space_max_factor:
+            raise ValueError("glyph_space_min_factor exceeds glyph_space_max_factor")
+        for name in ("min_table_cols", "min_table_rows"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ValueError(f"LayoutConfig.{name}={value!r} must be a positive int")
+        if self.reading_order not in ("rtl", "ltr"):
+            raise ValueError(f"reading_order={self.reading_order!r} not rtl/ltr")
+        if self.glyph_space_mode not in ("percentile", "mad"):
+            raise ValueError(f"glyph_space_mode={self.glyph_space_mode!r} not percentile/mad")
+
 
 @dataclass
 class PageLayout:
@@ -539,6 +581,7 @@ def cluster_to_lines(
     tolerance: float | None = None,
     config: LayoutConfig | None = None,
 ) -> list[LayoutLine]:
+    glyphs = _finite_glyphs(glyphs)
     if not glyphs:
         return []
 
@@ -584,7 +627,8 @@ def _find_gutters(
     الفكرة: رتّب مواضع x الفريدة، وابحث عن قفزات كبيرة لا يمرّ فيها
     جليف، ويوجد محتوىٌ معتبر يميناً ويساراً.
     """
-    if len(glyphs) < 8 or page_width <= 0:
+    glyphs = _finite_glyphs(glyphs)
+    if len(glyphs) < 8 or not math.isfinite(page_width) or page_width <= 0:
         return []
 
     grouped: dict[float, list[float]] = {}
@@ -1044,6 +1088,12 @@ def analyze_layout(
     """
     يحلّل جليفات صفحة → ترويسة / أعمدة (RTL) / جداول / تذييل.
     """
+    if not math.isfinite(page_width) or page_width <= 0 \
+            or not math.isfinite(page_height) or page_height <= 0:
+        raise ValueError("page dimensions must be positive and finite")
+    if mode not in ("auto", "linear", "columns", "full"):
+        raise ValueError(f"mode={mode!r} not auto/linear/columns/full")
+    glyphs = _finite_glyphs(glyphs)
     cfg = config or LayoutConfig()
     layout = PageLayout(width=page_width, height=page_height)
 

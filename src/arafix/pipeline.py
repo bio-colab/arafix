@@ -55,7 +55,7 @@ from .evidence import (
     EvidenceFusion,
     NegativeEvidenceModel,
 )
-from .extractors import REGISTRY as _EXTRACTOR_REGISTRY, get_extractor
+from .extractors import get_extractor
 from .hygiene import (
     collapse_midword_spaces,
     count_artifacts,
@@ -267,10 +267,12 @@ class PipelineConfig:
             raise ValueError(f"confidence_mode={self.confidence_mode!r} not classic/density")
         if self.layout not in ("auto", "linear", "columns", "full"):
             raise ValueError(f"layout={self.layout!r} not auto/linear/columns/full")
-        if self.extractor != "auto" and self.extractor not in _EXTRACTOR_REGISTRY:
-            raise ValueError(
-                f"extractor={self.extractor!r} not auto or registered "
-                f"({', '.join(sorted(_EXTRACTOR_REGISTRY))})")
+        # Extractor names resolve against the registry at extract time:
+        # custom extractors may register after config construction, so
+        # construction only refuses a non-string/empty name. An unknown
+        # name still fails loudly in get_extractor.
+        if not isinstance(self.extractor, str) or not self.extractor:
+            raise ValueError(f"extractor={self.extractor!r} must be a non-empty str")
         audit_value = getattr(self.audit_mode, "value", self.audit_mode)
         if audit_value not in ("off", "summary", "full"):
             raise ValueError(f"audit_mode={self.audit_mode!r} not off/summary/full")

@@ -25,7 +25,8 @@ def test_defaults_unchanged():
 
 
 @pytest.mark.parametrize("kwargs", [
-    {"extractor": "bogus"},
+    {"extractor": ""},
+    {"extractor": 5},
     {"layout": "bogus"},
     {"confidence_mode": "bogus"},
     {"audit_mode": "bogus"},

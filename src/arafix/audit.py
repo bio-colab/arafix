@@ -58,7 +58,7 @@ class RepairDecision(str, Enum):
 
 def sha256_text(text: str) -> str:
     """Return the SHA-256 digest of UTF-8 encoded text."""
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
 def _json_value(value: Any) -> Any:

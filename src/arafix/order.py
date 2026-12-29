@@ -27,6 +27,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+from .unicode_tables import replace_surrogates
+
 __all__ = [
     "ReorderConfig",
     "reverse_visual_line",
@@ -847,7 +849,7 @@ def reverse_visual_line(line: str, config: ReorderConfig | None = None) -> str:
     'ثانياً.'
     """
     cfg = config or ReorderConfig()
-    line = line.rstrip(" \t")
+    line = replace_surrogates(line).rstrip(" \t")
     if not line:
         return line
 

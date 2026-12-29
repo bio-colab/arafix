@@ -81,7 +81,7 @@ from .types import (
     TextBlock,
     set_repair_handlers,
 )
-from .unicode_tables import is_arabic, is_presentation_form
+from .unicode_tables import is_arabic, is_presentation_form, replace_surrogates
 
 __all__ = [
     "PipelineConfig",
@@ -437,6 +437,7 @@ def repair_text(text: str, config: PipelineConfig | None = None) -> RepairResult
     'دراسة مقارنة'
     """
     cfg = config or PipelineConfig()
+    text = replace_surrogates(text)
     th = {**DEFAULT_THRESHOLDS, **cfg.thresholds}
     audit = AuditTrail(text, cfg.audit_mode)
 

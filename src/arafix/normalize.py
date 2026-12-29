@@ -37,6 +37,7 @@ from .unicode_tables import (
     has_presentation_form,
     is_arabic_diacritic,
     is_presentation_form,
+    replace_surrogates,
 )
 
 __all__ = [
@@ -373,7 +374,7 @@ def fold_presentation_forms(
 def normalize_text(text: str, config: NormalizeConfig | None = None) -> str:
     """يطبّق طبقات التطبيع المفعّلة بالترتيب. دالة نقيّة بلا آثار جانبية."""
     cfg = config or NormalizeConfig()
-    out = text
+    out = replace_surrogates(text)
 
     if cfg.fold_presentation_forms:
         out = fold_simple_forms(

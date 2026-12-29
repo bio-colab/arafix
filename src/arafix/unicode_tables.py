@@ -88,6 +88,21 @@ ALEF_FORMS = frozenset("اأإآٱ")
 LAM = "\u0644"
 
 
+def replace_surrogates(text: str) -> str:
+    """Replace lone surrogates with U+FFFD.
+
+    Python str admits surrogates; UTF-8 does not. One corrupt
+    codepoint from extraction must not make repaired output
+    unwritable, so it becomes the replacement character at the
+    boundary instead of poisoning the whole text downstream.
+    """
+    if not any(0xD800 <= ord(c) <= 0xDFFF for c in text):
+        return text
+    return "".join(
+        "\ufffd" if 0xD800 <= ord(c) <= 0xDFFF else c for c in text
+    )
+
+
 def in_ranges(cp: int, ranges: Iterable[tuple[int, int]]) -> bool:
     """
     هل نقطة الكود `cp` واقعة في أحد النطاقات المعطاة؟ — التنفيذ المرجعيّ.

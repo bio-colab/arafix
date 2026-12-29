@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from functools import cache
@@ -673,6 +674,37 @@ def detect_visual_order(
 # الواجهة
 # ---------------------------------------------------------------------------
 
+
+_THRESHOLD_RANGES: dict[str, tuple[float, float]] = {
+    "presentation_forms": (0.0, 1.0),
+    "pua": (0.0, 1.0),
+    "visual_order": (-1.0, 1.0),
+    "tatweel": (0.0, 1.0),
+    "min_arabic_chars": (0.0, math.inf),
+}
+
+
+def _validated_thresholds(
+    thresholds: dict[str, float] | None,
+) -> dict[str, float]:
+    """Merge caller thresholds over defaults, refusing nonsense loudly.
+
+    An out-of-range threshold silently inverts the verdict (negative
+    presentation-forms threshold diagnoses clean text at confidence
+    1.0; NaN hides a real defect), so it is a caller error, not a
+    diagnosis. Unknown keys are refused too: a typo must not vanish.
+    """
+    merged = dict(DEFAULT_THRESHOLDS)
+    for key, value in (thresholds or {}).items():
+        if key not in _THRESHOLD_RANGES:
+            raise ValueError(f"unknown threshold {key!r}")
+        lo, hi = _THRESHOLD_RANGES[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                or not math.isfinite(value) or not lo <= value <= hi:
+            raise ValueError(f"threshold {key}={value!r} outside [{lo}, {hi}]")
+        merged[key] = value
+    return merged
+
 def diagnose(text: str, thresholds: dict[str, float] | None = None) -> Diagnosis:
     """
     يشخّص نصاً مستخرَجاً ويُرجع `Diagnosis` كاملاً بشواهده.
@@ -681,7 +713,7 @@ def diagnose(text: str, thresholds: dict[str, float] | None = None) -> Diagnosis
     >>> Defect.PRESENTATION_FORMS in d.defects
     True
     """
-    th = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
+    th = _validated_thresholds(thresholds)
     dg = Diagnosis(char_count=len(text))
 
     arabic_chars = sum(1 for c in text if is_arabic(c) or is_presentation_form(c))
